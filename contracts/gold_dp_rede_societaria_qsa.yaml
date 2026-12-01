@@ -4,50 +4,77 @@ id: urn:datacontract:gold:rede_societaria_qsa
 info:
   title: Rede Societária e Quadro de Sócios e Administradores (QSA)
   version: 2.1.0
-  description: Tabela Gold mapeando sócios, administradores e relacionamentos societários de PJ.
-  owner: Data Engineering / ALICE Platform
+  description: Tabela Gold mapeando sócios, administradores e relacionamentos societários de PJ com pseudoanonimização LGPD (SHA-256).
+  owner: Data Engineering / A.L.I.C.E. Platform
 servers:
-  databricks:
+  homolog:
     type: databricks
     host: ${DATABRICKS_HOST}
-    database: default
+    catalog: workspace
+    schema: homolog_gold
+  prod:
+    type: databricks
+    host: ${DATABRICKS_HOST}
+    catalog: workspace
+    schema: prod_gold
 models:
   gold_dp_rede_societaria_qsa:
-    description: Relações societárias de pessoas físicas e jurídicas
+    description: Relações societárias de pessoas físicas e jurídicas higienizadas e anonimizadas
     type: table
     fields:
-      cnpj_basico:
+      id_socio_hash:
         type: string
         required: true
-        description: CNPJ básico da empresa
-      identificador_socio:
-        type: integer
-        required: true
-        description: Tipo de sócio (1-PJ, 2-PF, 3-Estrangeiro)
-      nome_socio:
+        unique: true
+        description: Identificador único do vínculo societário pseudoanonimizado via SHA-256 (conformidade LGPD)
+      nr_cnpj_basico:
         type: string
         required: true
-        description: Nome ou Razão Social do integrante societário
-      cpf_cnpj_socio:
+        pattern: "^[A-Z0-9]{8}$"
+        description: Raiz do CNPJ com 8 posições alfanuméricas (IN RFB 2.229/2024)
+      nm_razao_social:
+        type: string
+        required: true
+        description: Razão Social da empresa associada ao quadro societário
+      tp_socio:
+        type: string
+        required: true
+        description: Tipo de sócio traduzido (PESSOA JURIDICA, PESSOA FISICA, ESTRANGEIRO, OUTROS)
+      nm_socio:
+        type: string
+        required: true
+        description: Nome civil ou Razão Social do integrante societário
+      nr_documento_socio_mascarado:
         type: string
         required: false
-        description: Documento do sócio (mascarado ou limpo)
-      qualificacao_socio:
-        type: integer
-        required: true
-        description: Código de qualificação societária (administrador, sócio-gerente, etc.)
-      data_entrada_sociedade:
+        description: CPF ou CNPJ do sócio com máscara de proteção da Receita Federal
+      ds_qualificacao_socio:
+        type: string
+        required: false
+        description: Descrição da qualificação funcional do sócio ou administrador
+      dt_entrada_sociedade:
         type: date
         required: false
-      pais_socio:
-        type: integer
-        required: false
-      representante_legal:
+        description: Data de ingresso no quadro societário
+      ds_faixa_etaria:
         type: string
-        required: false
-      nome_representante:
-        type: string
-        required: false
-      faixa_etaria:
-        type: integer
-        required: false
+        required: true
+        description: Faixa etária categorizada do sócio pessoa física
+      dt_carga_gold:
+        type: timestamp
+        required: true
+        description: Timestamp de auditoria da materialização na camada Gold
+
+sodacl_checks:
+  - row_count > 0:
+      name: "O produto de dados de Rede Societária QSA não pode estar vazio"
+  - missing_count(id_socio_hash) = 0:
+      name: "A chave pseudoanonimizada LGPD (id_socio_hash) é obrigatória"
+  - duplicate_count(id_socio_hash) = 0:
+      name: "Não deve haver vínculos societários duplicados para o mesmo id_socio_hash"
+  - missing_count(nr_cnpj_basico) = 0:
+      name: "O CNPJ básico da empresa no QSA não pode ser nulo (proteção contra registros órfãos)"
+  - invalid_count(nr_cnpj_basico) = 0:
+      name: "Validação de formato da raiz do CNPJ alfanumérico (8 caracteres)"
+      valid format: regex
+      valid regex: "^[A-Z0-9]{8}$"

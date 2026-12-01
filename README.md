@@ -92,10 +92,10 @@ A camada Gold é composta por 7 Produtos de Dados analíticos modelados para ate
 A governança tradicional de dados identifica erros em produção após a execução de relatórios ou quebra de dashboards. Neste projeto, a abordagem **Shift-Left** move a garantia da qualidade para o início do ciclo de entrega (no momento da abertura de Pull Requests).
 
 ### Especificação Declarativa
-Os contratos de dados residem no diretório `contracts/` em formato JSON compatível com o ecossistema Alice / Open Data Contract Standard:
-* `gold_dp_cnpj_estabelecimentos_360.json`
-* `gold_dp_rede_societaria_qsa.json`
-* `gold_dp_score_saude_e_propensao_pj.json`
+Os contratos de dados residem no diretório `contracts/` em formato YAML (ODCS v3.0.0 + SodaCL) compatível com o ecossistema Alice / Open Data Contract Standard:
+* `gold_dp_cnpj_estabelecimentos_360.yaml`
+* `gold_dp_rede_societaria_qsa.yaml`
+* `gold_dp_score_saude_e_propensao_pj.yaml`
 
 ### O Ciclo Prático do Experimento: Quebra e Evolução
 
@@ -125,12 +125,13 @@ O estudo de caso da monografia simula o cenário regulatório da Receita Federal
 │       ├── alice-contract-check.yml   # CI: Lint e Teste de Contratos de Dados no PR
 │       └── databricks-deploy.yml      # CD: Sincronização nos Git Folders do Databricks
 ├── contracts/
-│   ├── gold_dp_cnpj_estabelecimentos_360.json
-│   ├── gold_dp_rede_societaria_qsa.json
-│   └── gold_dp_score_saude_e_propensao_pj.json
+│   ├── gold_dp_cnpj_estabelecimentos_360.yaml
+│   ├── gold_dp_rede_societaria_qsa.yaml
+│   └── gold_dp_score_saude_e_propensao_pj.yaml
 ├── databricks.yml                      # Configuração do Databricks Asset Bundle
 ├── notebooks/
 │   ├── 00_master_runner.py            # Orquestrador sequencial da arquitetura Medallion
+│   ├── alice_runtime_engine.py        # Motor A.L.I.C.E. (soda-core-spark-df==3.3.2 & Circuit-Breaker)
 │   ├── landing_zone/
 │   │   └── 00_webdav_replication_receita_federal.py
 │   ├── soft_raw/

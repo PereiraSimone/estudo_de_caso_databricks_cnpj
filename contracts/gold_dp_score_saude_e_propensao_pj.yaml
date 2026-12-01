@@ -2,55 +2,88 @@ spec: odcs
 version: 3.0.0
 id: urn:datacontract:gold:score_saude_e_propensao_pj
 info:
-  title: Modelagem e Scores de Propensão e Risco PJ
+  title: Modelagem e Scores de Saúde Operacional e Propensão PJ
   version: 2.1.0
-  description: Tabela analítica agregada com variáveis de entrada e saída para machine learning.
-  owner: Data Science / ALICE ML Governance
+  description: Produto analítico e de Data Mining na camada Gold com indicadores de saúde operacional, risco cadastral e propensão B2B.
+  owner: Data Science / A.L.I.C.E. ML Governance
 servers:
-  databricks:
+  homolog:
     type: databricks
     host: ${DATABRICKS_HOST}
-    database: default
+    catalog: workspace
+    schema: homolog_gold
+  prod:
+    type: databricks
+    host: ${DATABRICKS_HOST}
+    catalog: workspace
+    schema: prod_gold
 models:
   gold_dp_score_saude_e_propensao_pj:
-    description: Scores preditivos e métricas agregadas por empresa
+    description: Scores analíticos e segmentação operacional por CNPJ
     type: table
     fields:
       nr_cnpj:
         type: string
         required: true
         unique: true
-        description: Identificador único da entidade
-      cnpj_basico:
+        pattern: "^[A-Z0-9]{12}[0-9]{2}$"
+        description: Identificador único do estabelecimento (14 posições - suporte alfanumérico IN RFB 2.229/2024)
+      nr_cnpj_basico:
         type: string
         required: true
+        pattern: "^[A-Z0-9]{8}$"
+        description: Raiz do CNPJ com 8 posições alfanuméricas
+      nm_razao_social:
+        type: string
+        required: true
+        description: Razão social da empresa
+      fl_risco_cadastral_elevado:
+        type: boolean
+        required: true
+        description: Indicador booleano de risco cadastral elevado (empresa inativa/baixada)
+      ds_segmento_operacional:
+        type: string
+        required: true
+        description: Segmento de porte operacional (MEI, PYME ou CORPORATE)
       score_saude_operacional:
         type: double
         required: true
-        description: Indicador de longevidade e saúde cadastral [0.0 a 1.0]
+        description: Indicador contínuo de longevidade e saúde cadastral [0.0 a 1.0]
       score_propensao_credito:
         type: double
         required: true
-        description: Score preditivo gerado pelo modelo
+        description: Score analítico de propensão a crédito B2B [0.0 a 1.0]
       categoria_risco:
         type: string
         required: true
-        description: Classificação de risco (BAIXO, MEDIO, ALTO)
-      flag_simples_nacional:
+        description: Classificação sintética de risco (BAIXO, MEDIO, ALTO)
+      fl_simples_nacional:
         type: boolean
         required: true
-      flag_mei:
+        description: Indicador booleano de opção ativa pelo Simples Nacional
+      fl_mei_ativo:
         type: boolean
         required: true
-      tempo_atividade_anos:
-        type: double
-        required: false
-      qtd_socios_ativos:
-        type: integer
-        required: true
-      fl_ativo_ans:
-        type: boolean
-        required: false
-      data_processamento:
+        description: Indicador booleano de enquadramento como MEI
+      dt_carga_gold:
         type: timestamp
         required: true
+        description: Timestamp de auditoria da materialização na camada Gold
+
+sodacl_checks:
+  - row_count > 0:
+      name: "O produto de dados de Score de Saúde e Propensão PJ não pode estar vazio"
+  - missing_count(nr_cnpj) = 0:
+      name: "O identificador nr_cnpj é obrigatório na tabela de Score PJ"
+  - duplicate_count(nr_cnpj) = 0:
+      name: "Não deve haver duplicidade de nr_cnpj na tabela de Score PJ"
+  - invalid_count(nr_cnpj) = 0:
+      name: "Validação de formato do CNPJ (12 alfanuméricos + 2 dígitos numéricos)"
+      valid format: regex
+      valid regex: "^[A-Z0-9]{12}[0-9]{2}$"
+  - invalid_count(ds_segmento_operacional) = 0:
+      name: "Validação de domínio para ds_segmento_operacional (MEI, PYME, CORPORATE)"
+      valid values: ["MEI", "PYME", "CORPORATE"]
+  - invalid_count(categoria_risco) = 0:
+      name: "Validação de domínio para categoria_risco (BAIXO, MEDIO, ALTO)"
+      valid values: ["BAIXO", "MEDIO", "ALTO"]

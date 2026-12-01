@@ -4,72 +4,109 @@ id: urn:datacontract:gold:cnpj_estabelecimentos_360
 info:
   title: Visão 360 Estabelecimentos e Cadastros CNPJ
   version: 2.1.0
-  description: Tabela Gold com a consolidação cadastral dos estabelecimentos da Receita Federal.
-  owner: Data Engineering / ALICE Platform
+  description: Tabela Gold com a consolidação cadastral dos estabelecimentos da Receita Federal (suporte ao CNPJ numérico legado e alfanumérico IN RFB nº 2.229/2024).
+  owner: Data Engineering / A.L.I.C.E. Platform
 servers:
-  databricks:
+  homolog:
     type: databricks
     host: ${DATABRICKS_HOST}
-    database: default
+    catalog: workspace
+    schema: homolog_gold
+  prod:
+    type: databricks
+    host: ${DATABRICKS_HOST}
+    catalog: workspace
+    schema: prod_gold
 models:
   gold_dp_cnpj_estabelecimentos_360:
-    description: Dimensão de estabelecimentos consolidados
+    description: Dimensão consolidada 360 de estabelecimentos e empresas da Receita Federal
     type: table
     fields:
       nr_cnpj:
         type: string
         required: true
         unique: true
-        description: CNPJ completo com 14 dígitos (chave primária da entidade)
-      cnpj_basico:
+        pattern: "^[A-Z0-9]{12}[0-9]{2}$"
+        description: CNPJ completo com 14 posições (12 alfanuméricas + 2 dígitos verificadores numéricos - IN RFB 2.229/2024)
+      nr_cnpj_basico:
         type: string
         required: true
-        description: Raiz do CNPJ com 8 dígitos
-      cnpj_ordem:
+        pattern: "^[A-Z0-9]{8}$"
+        description: Raiz do CNPJ com 8 posições alfanuméricas
+      nm_razao_social:
         type: string
         required: true
-      cnpj_dv:
-        type: string
-        required: true
-      identificador_matriz_filial:
-        type: integer
-        required: true
-      nome_fantasia:
+        description: Nome empresarial / Razão Social registrada na RFB
+      nm_fantasia:
         type: string
         required: false
-      situacao_cadastral:
-        type: integer
+        description: Nome fantasia do estabelecimento
+      tp_estabelecimento:
+        type: string
         required: true
-      data_situacao_cadastral:
+        description: Classificação do estabelecimento (MATRIZ ou FILIAL)
+      ds_situacao_cadastral:
+        type: string
+        required: true
+        description: Situação cadastral traduzida (ATIVA ou INATIVA)
+      dt_inicio_atividade:
         type: date
         required: false
-      motivo_situacao_cadastral:
-        type: integer
+        description: Data de início de atividade do estabelecimento
+      vl_capital_social:
+        type: decimal
         required: false
-      cnae_fiscal_principal:
+        description: Capital social declarado da empresa em reais (decimal 18,2)
+      ds_natureza_juridica:
+        type: string
+        required: false
+        description: Descrição da natureza jurídica
+      fl_simples_nacional:
+        type: boolean
+        required: true
+        description: Indicador booleano de opção ativa pelo Simples Nacional
+      fl_mei_ativo:
+        type: boolean
+        required: true
+        description: Indicador booleano de opção ativa como MEI
+      sg_uf:
         type: string
         required: true
-      cnae_fiscal_secundaria:
+        description: Sigla da Unidade Federativa (partição física)
+      nm_municipio:
         type: string
         required: false
-      uf:
-        type: string
+        description: Nome do município do estabelecimento
+      dt_carga_gold:
+        type: timestamp
         required: true
-      municipio:
-        type: string
-        required: true
-      data_inicio_atividade:
-        type: date
-        required: false
-      razao_social:
-        type: string
-        required: false
-      natureza_juridica:
-        type: integer
-        required: false
-      capital_social:
-        type: double
-        required: false
-      porte_empresa:
-        type: integer
-        required: false
+        description: Timestamp de auditoria da materialização na camada Gold
+
+# Verificações declarativas de Qualidade de Dados em Runtime (SodaCL - Quadro 5 da Monografia)
+sodacl_checks:
+  # 1. Dimensão de Consistência Volumétrica (Razoabilidade)
+  - row_count > 0:
+      name: "O produto de dados de estabelecimentos não pode estar vazio"
+  # 2. Dimensão de Completude (Chave Primária e Atributos Críticos)
+  - missing_count(nr_cnpj) = 0:
+      name: "Check that field nr_cnpj has no missing values"
+  - missing_count(nm_razao_social) = 0:
+      name: "A Razão Social é obrigatória"
+  # 3. Dimensão de Unicidade
+  - duplicate_count(nr_cnpj) = 0:
+      name: "Não deve haver registros duplicados de CNPJ no mesmo snapshot"
+  # 4. Dimensão de Validade Sintática (Suporte ao CNPJ numérico legado e novo alfanumérico RFB)
+  - invalid_count(nr_cnpj) = 0:
+      name: "Validação de formato do CNPJ (12 alfanuméricos + 2 dígitos numéricos)"
+      valid format: regex
+      valid regex: "^[A-Z0-9]{12}[0-9]{2}$"
+  # 5. Dimensão de Validade de Metadados e Tipagem Física (Schema Enforcement)
+  - schema:
+      name: "Validação de presença física e tipagem das colunas do contrato Gold"
+      fail:
+        when wrong column type:
+          ds_situacao_cadastral: string
+          fl_mei_ativo: boolean
+          fl_simples_nacional: boolean
+          nm_razao_social: string
+          vl_capital_social: decimal

@@ -1,15 +1,20 @@
 bundle:
   name: estudo_de_caso_databricks_cnpj
 
+targets:
+  homolog:
+    default: true
+  prod: {}
+
 resources:
   jobs:
     medallion_pipeline_cnpj:
-      name: "[CNPJ] Medallion Pipeline & Alice Validation"
+      name: "[CNPJ] Medallion Pipeline & Alice Validation (${bundle.target})"
       schedule:
         quartz_cron_expression: "0 0 4 * * ?"
         timezone_id: "America/Sao_Paulo"
+        pause_status: PAUSED
       tasks:
         - task_key: master_orchestrator
           notebook_task:
-            notebook_path: notebooks/00_master_runner.py
-            source: GIT
+            notebook_path: ./notebooks/00_master_runner.py

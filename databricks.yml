@@ -4,8 +4,7 @@ bundle:
 targets:
   homolog:
     default: true
-  prod:
-    default: true
+  prod: {}
 
 resources:
   jobs:

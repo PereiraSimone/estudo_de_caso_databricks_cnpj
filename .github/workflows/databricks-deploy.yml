@@ -91,30 +91,29 @@ jobs:
           echo "env_target=$ENV_TARGET" >> "$GITHUB_OUTPUT"
           echo "Ambiente alvo selecionado: $ENV_TARGET"
 
-      - name: "Validar Secrets do Databricks"
+      - name: "Higienizar Credenciais do Databricks (Host e Token)"
         env:
-          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          RAW_HOST: ${{ secrets.DATABRICKS_HOST }}
+          RAW_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: |
-          if [ -z "$DATABRICKS_HOST" ] || [ -z "$DATABRICKS_TOKEN" ]; then
+          if [ -z "$RAW_HOST" ] || [ -z "$RAW_TOKEN" ]; then
             echo "::error::Configure os secrets DATABRICKS_HOST e DATABRICKS_TOKEN em Settings -> Secrets and variables -> Actions."
             exit 1
           fi
+          CLEAN_HOST=$(printf '%s' "$RAW_HOST" | tr -d '\r\n"' | sed -E 's|^https?://||' | sed -E 's|/.*$||' | xargs)
+          CLEAN_TOKEN=$(printf '%s' "$RAW_TOKEN" | tr -d '\r\n"' | xargs)
+          echo "::add-mask::$CLEAN_TOKEN"
+          echo "DATABRICKS_HOST=https://$CLEAN_HOST" >> "$GITHUB_ENV"
+          echo "DATABRICKS_TOKEN=$CLEAN_TOKEN" >> "$GITHUB_ENV"
 
       - name: "Instalar Databricks CLI"
         uses: databricks/setup-cli@main
 
       - name: "Validar Databricks Asset Bundle (databricks.yml)"
-        env:
-          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: |
           databricks bundle validate -t "${{ steps.target.outputs.env_target }}"
 
       - name: "Implantar Pipeline Medallion e Motor A.L.I.C.E. no Databricks"
-        env:
-          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: |
           echo "Iniciando deploy dos notebooks e contratos aprovados para [${{ steps.target.outputs.env_target }}]..."
           databricks bundle deploy -t "${{ steps.target.outputs.env_target }}"

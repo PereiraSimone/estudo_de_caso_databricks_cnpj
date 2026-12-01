@@ -8,7 +8,12 @@ on:
     paths:
       - "contracts/**"
       - "notebooks/**"
+      - "src/**"
       - ".github/workflows/**"
+
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
   validate-contracts:
@@ -19,31 +24,45 @@ jobs:
       - name: "Checkout do Repositório"
         uses: actions/checkout@v4
 
-      - name: "Configurar Python"
+      - name: "Configurar Python 3.10"
         uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+          cache: "pip"
 
-      - name: "Instalar Dependências da CLI e Databricks Connector"
+      - name: "Instalar Dependências do Motor A.L.I.C.E. (Soda Core + DataContract CLI)"
         run: |
           python -m pip install --upgrade pip
-          pip install "datacontract-cli[databricks]" databricks-sql-connector
+          pip install \
+            "datacontract-cli[databricks]" \
+            "databricks-sql-connector" \
+            "soda-core-spark-df==3.3.2" \
+            "pyyaml>=6.0"
 
-      - name: "Lint dos Contratos ODCS (YAML)"
+      - name: "Validação Estrutural e Lint dos Contratos YAML (Frente 1 - Base da Pirâmide)"
         run: |
           shopt -s nullglob
-          for contract in contracts/*.yaml contracts/*.yml; do
-            echo "A validar sintaxe de: $contract"
+          CONTRACTS=(contracts/*.yaml contracts/*.yml)
+          if [ ${#CONTRACTS[@]} -eq 0 ]; then
+            echo "::error::Nenhum contrato YAML encontrado no diretório contracts/."
+            exit 1
+          fi
+          for contract in "${CONTRACTS[@]}"; do
+            echo ">>> [A.L.I.C.E. Linter] Validando sintaxe e estrutura declarativa de: $contract"
             datacontract lint "$contract"
           done
 
-      - name: "Higienizar Hostname e Credenciais"
+      - name: "Higienizar Hostname e Credenciais do Databricks"
         id: creds
         env:
           RAW_HOST: ${{ secrets.DATABRICKS_HOST }}
           RAW_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
           RAW_HTTP_PATH: ${{ secrets.DATABRICKS_HTTP_PATH }}
         run: |
+          if [ -z "$RAW_HOST" ] || [ -z "$RAW_TOKEN" ] || [ -z "$RAW_HTTP_PATH" ]; then
+            echo "::error::Secrets DATABRICKS_HOST, DATABRICKS_TOKEN ou DATABRICKS_HTTP_PATH ausentes no GitHub Actions."
+            exit 1
+          fi
           CLEAN_HOST=$(echo "$RAW_HOST" | sed -E 's|^https?://||' | sed -E 's|/.*$||' | xargs)
           CLEAN_TOKEN=$(echo "$RAW_TOKEN" | xargs)
           CLEAN_PATH=$(echo "$RAW_HTTP_PATH" | xargs)
@@ -54,7 +73,7 @@ jobs:
           echo "DATACONTRACT_DATABRICKS_ACCESS_TOKEN=$CLEAN_TOKEN" >> "$GITHUB_ENV"
           echo "DATACONTRACT_DATABRICKS_HTTP_PATH=$CLEAN_PATH" >> "$GITHUB_ENV"
 
-      - name: "Testar Contrato contra Databricks (Homolog)"
+      - name: "Quality Gate & Circuit-Breaker contra Catálogo Databricks (Homolog)"
         env:
           DATACONTRACT_DATABRICKS_SERVER_HOSTNAME: ${{ env.DATACONTRACT_DATABRICKS_SERVER_HOSTNAME }}
           DATACONTRACT_DATABRICKS_TOKEN: ${{ env.DATACONTRACT_DATABRICKS_TOKEN }}
@@ -63,5 +82,27 @@ jobs:
           DATABRICKS_HOST: ${{ env.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ env.DATACONTRACT_DATABRICKS_TOKEN }}
         run: |
-          echo "Conectando ao SQL Warehouse: $DATACONTRACT_DATABRICKS_HTTP_PATH"
-          datacontract test contracts/gold_dp_cnpj_estabelecimentos_360.yaml --server homolog --debug
+          shopt -s nullglob
+          TARGET_SERVER="homolog"
+          if [ "${{ github.base_ref }}" = "main" ]; then
+            TARGET_SERVER="prod"
+          fi
+
+          echo "=================================================================="
+          echo " A.L.I.C.E. QUALITY GATE - AUDITORIA DE CONTRATOS ($TARGET_SERVER)"
+          echo "=================================================================="
+
+          EXIT_STATUS=0
+          for contract in contracts/*.yaml contracts/*.yml; do
+            echo ">>> Auditando contrato: $contract contra servidor [$TARGET_SERVER]..."
+            if ! datacontract test "$contract" --server "$TARGET_SERVER" --debug; then
+              echo "::error file=$contract::[CIRCUIT-BREAKER] Reprovação nas regras de qualidade ou breaking change em $contract"
+              EXIT_STATUS=1
+            fi
+          done
+
+          if [ $EXIT_STATUS -ne 0 ]; then
+            echo "::error::[A.L.I.C.E. BLOCK] Pelo menos um contrato violou os critérios de qualidade. Promoção do Pull Request bloqueada (Exit Code 1)."
+            exit 1
+          fi
+          echo "Todos os contratos foram aprovados com sucesso (Exit Code 0)."

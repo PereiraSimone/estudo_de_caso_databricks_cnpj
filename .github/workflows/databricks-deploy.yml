@@ -1,44 +1,122 @@
-name: "Alice Data Contract CI"
+name: "Alice DataOps CD - Databricks Deploy (Frente 1 + Frente 2)"
 
 on:
-  pull_request:
+  push:
     branches:
       - homolog
       - main
     paths:
       - "contracts/**"
       - "notebooks/**"
+      - "src/**"
+      - "databricks.yml"
+      - ".github/workflows/databricks-deploy.yml"
+  workflow_dispatch:
+    inputs:
+      target_env:
+        description: "Ambiente alvo para deploy no Databricks (homolog ou prod)"
+        required: true
+        default: "homolog"
+        type: choice
+        options:
+          - homolog
+          - prod
+
+permissions:
+  contents: read
 
 jobs:
-  validate-contracts:
-    name: "Validar Contratos e Breaking Changes"
+  frente1-safety-gate:
+    name: "Frente 1 | Lint ODCS & Validação Sintática (Sem Custo de Cluster)"
     runs-on: ubuntu-latest
 
     steps:
       - name: "Checkout do Repositório"
         uses: actions/checkout@v4
 
-      - name: "Configurar Python"
+      - name: "Configurar Python 3.10"
         uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+          cache: "pip"
 
-      - name: "Instalar CLI Alice (Data Contract)"
+      - name: "Instalar Dependências de Validação (DataContract CLI + PyYAML)"
         run: |
           python -m pip install --upgrade pip
-          pip install "datacontract-cli[databricks]"
+          pip install "datacontract-cli[databricks]" "pyyaml>=6.0"
 
-      - name: "Lint dos Contratos YAML"
+      - name: "Validar Contratos ODCS (datacontract lint)"
         run: |
-          for contract in contracts/*.yaml; do
-            echo "A validar sintaxe de: $contract"
+          shopt -s nullglob
+          CONTRACTS=(contracts/*.yaml contracts/*.yml)
+          if [ ${#CONTRACTS[@]} -eq 0 ]; then
+            echo "::error::Nenhum contrato encontrado em contracts/."
+            exit 1
+          fi
+          for contract in "${CONTRACTS[@]}"; do
+            echo ">>> [A.L.I.C.E. Gate] Verificando contrato: $contract"
             datacontract lint "$contract"
           done
 
-      - name: "Testar Contrato contra Databricks (Homolog)"
+      - name: "Validar Sintaxe Python dos Notebooks e Motor A.L.I.C.E."
+        run: |
+          python - << 'EOF'
+          import ast, glob
+          files = sorted(glob.glob("notebooks/**/*.py", recursive=True))
+          assert files, "Nenhum arquivo .py encontrado em notebooks/"
+          for path in files:
+              with open(path, "r", encoding="utf-8") as f:
+                  ast.parse(f.read(), filename=path)
+              print(f"AST OK: {path}")
+          EOF
+
+  frente2-bundle-deploy:
+    name: "Frente 2 | Deploy Databricks Asset Bundle (homolog / prod)"
+    runs-on: ubuntu-latest
+    needs: frente1-safety-gate
+
+    steps:
+      - name: "Checkout do Repositório"
+        uses: actions/checkout@v4
+
+      - name: "Definir Ambiente Alvo (homolog vs prod)"
+        id: target
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENV_TARGET="${{ inputs.target_env }}"
+          elif [ "${{ github.ref_name }}" = "main" ]; then
+            ENV_TARGET="prod"
+          else
+            ENV_TARGET="homolog"
+          fi
+          echo "env_target=$ENV_TARGET" >> "$GITHUB_OUTPUT"
+          echo "Ambiente alvo selecionado: $ENV_TARGET"
+
+      - name: "Validar Secrets do Databricks"
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-          DATABRICKS_HTTP_PATH: ${{ secrets.DATABRICKS_HTTP_PATH }}
         run: |
-          datacontract test contracts/gold_dp_cnpj_estabelecimentos_360.yaml
+          if [ -z "$DATABRICKS_HOST" ] || [ -z "$DATABRICKS_TOKEN" ]; then
+            echo "::error::Configure os secrets DATABRICKS_HOST e DATABRICKS_TOKEN em Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: "Instalar Databricks CLI"
+        uses: databricks/setup-cli@main
+
+      - name: "Validar Databricks Asset Bundle (databricks.yml)"
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          databricks bundle validate -t "${{ steps.target.outputs.env_target }}"
+
+      - name: "Implantar Pipeline Medallion e Motor A.L.I.C.E. no Databricks"
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          echo "Iniciando deploy dos notebooks e contratos aprovados para [${{ steps.target.outputs.env_target }}]..."
+          databricks bundle deploy -t "${{ steps.target.outputs.env_target }}"
+          echo "Implantação concluída com sucesso."
